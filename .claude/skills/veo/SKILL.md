@@ -1,6 +1,6 @@
 ---
 name: veo
-description: "This skill should be used when the user asks to generate a video, create a video clip, make a video from a prompt, animate an image, extend an existing video, or work with Google Veo. Supports Veo 2, Veo 3, and Veo 3.1 models. Trigger phrases: generate a video, create a video, make a clip, animate this image, extend this video, video of, /veo."
+description: "This skill should be used when the user asks to generate a video, create a video clip, make a video from a prompt, animate an image, extend an existing video, or work with Google Veo. Supports Veo 2, Veo 3, and Veo 3.1 models through Google directly or Atlas Cloud as an optional provider. Trigger phrases: generate a video, create a video, make a clip, animate this image, extend this video, video of, /veo."
 argument-hint: "[prompt] [--duration 4|6|8] [--aspect-ratio 16:9|9:16] [--preset name]"
 ---
 
@@ -17,7 +17,7 @@ Run with: `npx tsx "${SKILL_DIR}/scripts/Generate.ts" [OPTIONS]`
 ## Prerequisites
 
 - **Node.js 18+** installed
-- **GOOGLE_API_KEY** set in `~/.claude/.env`
+- **GOOGLE_API_KEY** set in `~/.claude/.env`, or **ATLASCLOUD_API_KEY** for the optional Atlas Cloud provider
 
 ## Interactive Flow
 
@@ -92,9 +92,30 @@ npx tsx "${SKILL_DIR}/scripts/Generate.ts" \
   [--image IMAGE_PATH] \
   [--last-frame LAST_FRAME_PATH] \
   [--person-generation MODE] \
+  [--provider google|atlascloud] \
   [--confirm-cost] \
   --output OUTPUT_PATH
 ```
+
+### Optional Atlas Cloud provider
+
+Atlas Cloud provides an alternative route to Veo while the direct Google path
+remains the default. The CLI reads the live Atlas Cloud model catalog and the
+selected model schema before each generation. It submits the paid generation
+request exactly once and uses bounded retries only for result polling.
+
+```bash
+export ATLASCLOUD_API_KEY="your-api-key"
+npx tsx "${SKILL_DIR}/scripts/Generate.ts" \
+  --provider atlascloud \
+  --prompt "A clean product reveal with a slow camera push" \
+  --duration 4 --aspect-ratio 16:9 --resolution 720p \
+  --output /path/to/video.mp4
+```
+
+The current Atlas Cloud path supports text-to-video with `--count 1`. Override
+its default Veo model with `ATLASCLOUD_VIDEO_MODEL`; image, reference-image,
+extension, and 4k modes continue to use the default Google provider.
 
 ### 7. Report Results
 
