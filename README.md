@@ -1,6 +1,6 @@
 # Veo Video Generation Skill for Claude Code
 
-Generate high-quality AI videos directly from Claude Code using Google's Veo API. Supports text-to-video, image-to-video, frame interpolation, video extension, and built-in presets.
+Generate high-quality AI videos directly from Claude Code using Google's Veo API, with Atlas Cloud available as an optional provider. Supports text-to-video, image-to-video, frame interpolation, video extension, and built-in presets.
 
 ## Supported Models
 
@@ -132,6 +132,26 @@ Claude will recognize the intent and use the skill automatically.
 | `--negative-prompt` | Text | — | Elements to exclude |
 | `--dry-run` | — | — | Show cost estimate without generating |
 | `--confirm-cost` | — | — | Required for standard speed or 4k |
+
+## Optional Atlas Cloud Provider
+
+The direct Google provider remains the default. For Atlas Cloud, set
+`ATLASCLOUD_API_KEY` and pass `--provider atlascloud` to the generation CLI.
+This route validates the selected Veo model against Atlas Cloud's live catalog
+and schema, submits once, and uses bounded polling for the result.
+
+```bash
+export ATLASCLOUD_API_KEY="your-api-key"
+cd .claude/skills/veo
+npx tsx scripts/Generate.ts --provider atlascloud \
+  --prompt "A cinematic product reveal" --duration 4 \
+  --aspect-ratio 16:9 --resolution 720p --output ./atlas-veo.mp4
+```
+
+The initial Atlas Cloud integration supports text-to-video with one output.
+Set `ATLASCLOUD_VIDEO_MODEL` to choose another currently listed Atlas Cloud Veo
+model. Google remains required for image-to-video, interpolation, extension,
+reference-image, multi-output, and 4k workflows.
 
 ## Cost Reference
 

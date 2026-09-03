@@ -20,6 +20,11 @@ import {
 } from "@google/genai";
 import { writeFile, readFile, mkdir } from "node:fs/promises";
 import { extname, resolve, dirname, basename } from "node:path";
+import {
+  DEFAULT_ATLAS_MODEL,
+  generateWithAtlas,
+  getAtlasStatus,
+} from "./AtlasCloud.js";
 
 // ============================================================================
 // Types
@@ -30,8 +35,10 @@ type Resolution = "720p" | "1080p" | "4k";
 type Speed = "fast" | "standard";
 type ModelFamily = "veo-2" | "veo-3" | "veo-3.1";
 type PersonGeneration = "allow_all" | "allow_adult" | "dont_allow";
+type Provider = "google" | "atlascloud";
 
 interface CLIArgs {
+  provider: Provider;
   // Required for generation
   prompt?: string;
   output?: string;
@@ -99,6 +106,7 @@ const VALID_RESOLUTIONS: Resolution[] = ["720p", "1080p", "4k"];
 const VALID_SPEEDS: Speed[] = ["fast", "standard"];
 const VALID_MODEL_FAMILIES: ModelFamily[] = ["veo-2", "veo-3", "veo-3.1"];
 const VALID_PERSON_GENERATION: PersonGeneration[] = ["allow_all", "allow_adult", "dont_allow"];
+const VALID_PROVIDERS: Provider[] = ["google", "atlascloud"];
 
 const VALID_DURATIONS: Record<ModelFamily, number[]> = {
   "veo-2": [5, 6, 7, 8],
@@ -143,6 +151,7 @@ const DEFAULTS = {
   timeout: 300000, // 5 minutes
   modelFamily: "veo-3.1" as ModelFamily,
   count: 1,
+  provider: "google" as Provider,
 };
 
 const SKILL_DIR = resolve(dirname(new URL(import.meta.url).pathname), "..");
@@ -268,6 +277,7 @@ REQUIRED (for generation):
 
 MODEL SELECTION:
   --model <family>            Model: veo-2, veo-3, or veo-3.1 (default: veo-3.1)
+  --provider <name>           Provider: google (default) or atlascloud
   --speed <mode>              Speed: fast (default) or standard
                               Note: Veo 2 has no fast variant (always standard pricing)
 
@@ -337,6 +347,8 @@ EXAMPLES:
 
 ENVIRONMENT:
   GOOGLE_API_KEY    Required - set in ~/.claude/.env or $PAI_DIR/.env
+  ATLASCLOUD_API_KEY  Required when --provider atlascloud is selected
+  ATLASCLOUD_VIDEO_MODEL  Optional Atlas Cloud Veo model override
 
 MORE INFO:
   Documentation: See SKILL.md
@@ -368,6 +380,7 @@ function parseArgs(argv: string[]): CLIArgs {
     listPresets: false,
     dryRun: false,
     promptOnly: false,
+    provider: DEFAULTS.provider,
   };
 
   for (let i = 0; i < args.length; i++) {
@@ -392,6 +405,13 @@ function parseArgs(argv: string[]): CLIArgs {
     }
 
     switch (key) {
+      case "provider":
+        if (!VALID_PROVIDERS.includes(value as Provider)) {
+          throw new CLIError(`Invalid provider: ${value}. Must be google or atlascloud`, "INVALID_PROVIDER");
+        }
+        parsed.provider = value as Provider;
+        i++;
+        break;
       case "prompt":
         parsed.prompt = value;
         i++;
@@ -555,6 +575,21 @@ function validateGenerationArgs(args: CLIArgs): void {
   }
   if (!args.aspectRatio) {
     throw new CLIError("Missing required: --aspect-ratio", "MISSING_ASPECT_RATIO");
+  }
+
+  if (args.provider === "atlascloud") {
+    if (args.image || args.lastFrame || args.referenceImages.length > 0 || args.extend) {
+      throw new CLIError(
+        "Atlas Cloud currently supports text-to-video in this skill; image, reference, and extension modes require --provider google.",
+        "UNSUPPORTED_FEATURE"
+      );
+    }
+    if (args.count !== 1) {
+      throw new CLIError("Atlas Cloud currently supports --count 1 only.", "UNSUPPORTED_FEATURE");
+    }
+    if (args.resolution === "4k") {
+      throw new CLIError("Atlas Cloud Veo Lite supports 720p or 1080p, not 4k.", "INVALID_RESOLUTION");
+    }
   }
 
   // Duration validation per model family
@@ -779,6 +814,19 @@ function estimateCost(args: CLIArgs): void {
   const costPerSec = getCostPerSecond(args.modelFamily, args.speed, resolution);
   const totalCost = (duration * costPerSec * args.count).toFixed(2);
   const model = MODEL_IDS[args.modelFamily][args.speed];
+
+  if (args.provider === "atlascloud") {
+    outputJSON({
+      status: "dry-run",
+      provider: "atlascloud",
+      estimatedCost: "See the live Atlas Cloud model catalog",
+      duration,
+      count: args.count,
+      resolution,
+      model: process.env.ATLASCLOUD_VIDEO_MODEL || DEFAULT_ATLAS_MODEL,
+    });
+    return;
+  }
 
   outputJSON({
     status: "dry-run",
@@ -1148,6 +1196,13 @@ async function main(): Promise<void> {
       return;
     }
 
+    if (args.provider === "atlascloud" && args.extend) {
+      throw new CLIError(
+        "Atlas Cloud video extension is not supported by this skill.",
+        "UNSUPPORTED_FEATURE"
+      );
+    }
+
     // Handle dry run (no API key needed)
     if (args.dryRun) {
       if (!args.duration && !args.extend) {
@@ -1196,6 +1251,40 @@ async function main(): Promise<void> {
     }
 
     // API operations require key
+    if (args.provider === "atlascloud") {
+      const atlasKey = process.env.ATLASCLOUD_API_KEY;
+      if (!atlasKey) {
+        throw new CLIError(
+          "Missing ATLASCLOUD_API_KEY. Set in ~/.claude/.env or $PAI_DIR/.env",
+          "MISSING_API_KEY"
+        );
+      }
+      const atlasModel = process.env.ATLASCLOUD_VIDEO_MODEL || DEFAULT_ATLAS_MODEL;
+      if (args.status) {
+        outputJSON({ status: "complete", provider: "atlascloud", result: await getAtlasStatus(atlasKey, atlasModel, args.status) });
+        return;
+      }
+      const result = await generateWithAtlas({
+        apiKey: atlasKey,
+        model: atlasModel,
+        prompt: args.prompt!,
+        duration: args.duration!,
+        aspectRatio: args.aspectRatio!,
+        resolution: args.resolution as "720p" | "1080p",
+        seed: args.seed,
+        output: args.output!,
+        timeout: args.timeout,
+      });
+      outputJSON({
+        status: "complete",
+        provider: "atlascloud",
+        model: atlasModel,
+        videos: [{ outputPath: result.output, metadataPath: result.metadata }],
+        operationId: result.requestId,
+      });
+      return;
+    }
+
     const apiKey = process.env.GOOGLE_API_KEY;
     if (!apiKey) {
       throw new CLIError(
